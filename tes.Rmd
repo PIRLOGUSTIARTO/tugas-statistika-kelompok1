@@ -1,0 +1,83 @@
+---
+title: "Analisis Survei SPADA"
+output: html_document
+---
+
+Data: `data_survei_anonim.csv` (semua 50 respons, identitas dibuang).
+X1 = kemudahan (X1_1, X1_2), X2 = kecepatan, X3 = informasi, Y = dukungan belajar.
+
+```{r data}
+d <- read.csv("data_survei_anonim.csv")
+A <- d[c("X1_1", "X1_2", "X2_1", "X3_1", "Y1")]
+stopifnot(!anyNA(A))
+n <- nrow(A)
+n
+table(d$prodi)
+summary(A)
+sapply(A, sd)
+```
+
+## Validitas dan reliabilitas
+
+```{r validitas}
+t_krit <- qt(0.975, n - 2)
+r_tabel <- t_krit / sqrt(n - 2 + t_krit^2)
+r_tabel
+data.frame(
+  r_total = sapply(names(A), function(i) cor(A[[i]], rowSums(A))),
+  r_terkoreksi = sapply(names(A), function(i) cor(A[[i]], rowSums(A[names(A) != i])))
+)
+
+alpha <- function(a) {
+  k <- ncol(a)
+  k / (k - 1) * (1 - sum(sapply(a, var)) / var(rowSums(a)))
+}
+alpha(A)                  # 5 item
+alpha(A[c("X1_1", "X1_2")])   # X1
+```
+
+## Regresi linear berganda
+
+```{r regresi}
+r <- data.frame(X1 = (A$X1_1 + A$X1_2) / 2, X2 = A$X2_1, X3 = A$X3_1, Y = A$Y1)
+model <- lm(Y ~ X1 + X2 + X3, data = r)
+summary(model)
+```
+
+## Uji asumsi
+
+```{r asumsi}
+e <- resid(model)
+shapiro.test(e)   # normalitas
+
+# VIF (multikolinearitas)
+sapply(c("X1", "X2", "X3"), function(v) {
+  f <- reformulate(setdiff(c("X1", "X2", "X3"), v), v)
+  1 / (1 - summary(lm(f, data = r))$r.squared)
+})
+
+# Breusch-Pagan (heteroskedastisitas)
+bp <- n * summary(lm(e^2 ~ X1 + X2 + X3, data = r))$r.squared
+c(statistik = bp, p = pchisq(bp, 3, lower.tail = FALSE))
+```
+
+## Uji t dengan standard error robust (HC3)
+
+```{r robust}
+Z <- model.matrix(model)
+inv <- solve(crossprod(Z))
+u <- e / (1 - hatvalues(model))
+V <- inv %*% crossprod(Z * u) %*% inv
+se <- sqrt(diag(V))
+data.frame(b = coef(model), se_robust = se,
+           p = 2 * pt(-abs(coef(model) / se), df.residual(model)))
+```
+
+## Korelasi Spearman
+
+```{r spearman}
+for (v in c("X1", "X2", "X3")) {
+  s <- cor.test(r[[v]], r$Y, method = "spearman", exact = FALSE)
+  cat(v, ": rho =", round(s$estimate, 3), " p =", signif(s$p.value, 3), "\n")
+}
+```
